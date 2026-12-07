@@ -13,7 +13,7 @@
 	],
 	"guides": [
 		{
-			"title": "Workflows",
+			"title": "Workflows & Background Jobs",
 			"pages": [
 				{
 					"title": "Multi-Step AI Workflows",

@@ -180,10 +180,61 @@ npx tsx decide.ts <request-id> approve
 
 </Steps>
 
+## Pause a Pi agent's tool call
+
+A Pi agent on Rivet can wait for approval without a workflow. Its `beforeTool` hook parks the call before it runs, and your action delivers the decision with `c.pi.signal`:
+
+```ts
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { defineSignal, type TaskId } from "@earendil-works/pi-durable";
+import { bool, obj } from "@earendil-works/pi-schema";
+import { pi } from "@rivet-dev/pi";
+
+const Approval = defineSignal({ name: "app.approval", version: 1, schema: obj({ allow: bool() }) });
+const DAY = 24 * 60 * 60 * 1000;
+
+const support = pi({
+	model: "anthropic/claude-opus-5-5",
+	tools: { refund_order: { /* description, parameters, execute */ } },
+	onWake: async (c) => {
+		await c.db.execute("CREATE TABLE IF NOT EXISTS approvals (task_id INTEGER PRIMARY KEY, args TEXT NOT NULL)");
+	},
+	hooks: {
+		beforeTool: async (c, call, api, context) => {
+			if (call.name !== "refund_order") return undefined;
+			const decision = await api.readSignal(Approval, "decision", context);
+			if (decision === undefined) {
+				await c.db.execute(
+					"INSERT INTO approvals (task_id, args) VALUES (?, ?) ON CONFLICT DO NOTHING",
+					api.taskId,
+					JSON.stringify(call.arguments),
+				);
+				const until = await api.memo("approval.until", api.now() + DAY, context);
+				return { sleep: { signals: [Approval.key("decision")], until } };
+			}
+			if (decision.kind === "expired") return { block: "No one approved this within a day." };
+			return decision.value.allow ? undefined : { block: "The approver rejected this refund." };
+		},
+	},
+	actions: {
+		// Your approval UI lists the approvals table and calls this with a row's task id.
+		decide: (c, taskId: number, allow: boolean) =>
+			c.pi.signal(taskId as TaskId, Approval, "decision", { allow }, BACKGROUND_CONTEXT),
+	},
+});
+```
+
+- While the call is parked, the agent holds no process and can sleep. The decision or the deadline wakes it.
+- Every wake runs `beforeTool` again from the top, so the hook reads the decision and lets the call run, blocks it, or sleeps again. Keep its writes idempotent, like the `ON CONFLICT DO NOTHING` insert.
+- `api.memo` keeps the first deadline across wakes. Once it passes, `readSignal` returns `expired` and the call is blocked.
+- Protect `decide` with [authentication](/docs/actors/authentication) so only approvers can call it.
+
+Use the workflow above when the request also needs Slack, its own record, or work that continues after the agent is gone. See [Durable Agents](/docs/actors/durable-agents) for Pi agents on Rivet.
+
 ## Next steps
 
 - [Multi-Step AI Workflows](/guides/ai-workflows): add an approval before an AI job publishes its result.
-- [Human in the Loop for agents](/agents/docs/human-in-the-loop): ask the user before an agent acts.
+- [Durable Agents](/docs/actors/durable-agents): run Pi agents as Rivet Actors.
 - [Timers & Concurrency](/workflows/docs/timers-and-concurrency#race): use `race` when the wait has more than two ways to end.
 
 ## Related docs
