@@ -389,7 +389,7 @@ function createWorkflowRunHandler<
 	}
 
 	return defineRunHandler(run, {
-		icon: "diagram-project",
+		icon: "diagram-next",
 		inspectorKind: "workflow",
 		createInspector: ({ actorId, control }) => {
 			workflowControls.set(actorId, control);
