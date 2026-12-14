@@ -114,6 +114,66 @@ for (const mode of modes) {
 			expect(attempts).toBe(2);
 		});
 
+		it.each([
+			["critical", () => Promise.reject(new CriticalError("declined"))],
+			["rollback", () => Promise.reject(new RollbackError("declined"))],
+			["timeout", () => new Promise<string>(() => {})],
+		] as const)("should not run a step again after a %s failure when the workflow wakes", async (kind, fail) => {
+			// The sleep below must reload the workflow instead of waiting in memory.
+			driver.workerPollInterval = 0;
+			let charges = 0;
+			const failures: unknown[] = [];
+
+			const workflow = async (ctx: WorkflowContextInterface) => {
+				const charge = await ctx.tryStep({
+					name: "charge",
+					timeout: 20,
+					retryBackoffBase: 0,
+					catch: ["critical", "timeout", "rollback"],
+					run: async () => {
+						charges++;
+						return charges === 1 ? await fail() : "charged";
+					},
+				});
+				if (charge.ok) {
+					return "shipped";
+				}
+				failures.push({
+					kind: charge.failure.kind,
+					attempts: charge.failure.attempts,
+					name: charge.failure.error.name,
+					message: charge.failure.error.message,
+				});
+				await ctx.step("refund", async () => {});
+				await ctx.sleep("cooldown", 30);
+				return "refunded";
+			};
+
+			let result = await runWorkflow(
+				"wf-terminal-step-wake",
+				workflow,
+				undefined,
+				driver,
+				{ mode },
+			).result;
+			while (result.state === "sleeping") {
+				await new Promise((resolve) => setTimeout(resolve, 40));
+				result = await runWorkflow(
+					"wf-terminal-step-wake",
+					workflow,
+					undefined,
+					driver,
+					{ mode },
+				).result;
+			}
+
+			expect(result.output).toBe("refunded");
+			expect(charges).toBe(1);
+			expect(failures).toHaveLength(2);
+			expect(failures[0]).toMatchObject({ kind, attempts: 1 });
+			expect(failures[1]).toEqual(failures[0]);
+		});
+
 		it("should not catch rollback in tryStep by default", async () => {
 			const workflow = async (ctx: WorkflowContextInterface) => {
 				return await ctx.tryStep("rollback-step", async () => {
