@@ -980,6 +980,34 @@ for (const mode of modes) {
 				await evicted.result;
 			});
 
+			it("should leave a durable wake when evicted before the race arms it", async () => {
+				const work = deferred<void>();
+				const evicted = runWorkflow(
+					"wf-1",
+					(ctx) =>
+						ctx.race("timeout-race", [
+							{ name: "work", run: () => work.promise },
+							{
+								name: "timeout",
+								run: (branchCtx) =>
+									branchCtx
+										.sleep("wait", 150)
+										.finally(() => evicted.evict()),
+							},
+						]),
+					undefined,
+					driver,
+					{ mode },
+				);
+
+				// The alarm write is the only signal that the race is armed.
+				await vi.waitFor(() => {
+					expect(driver.getAlarm("wf-1")).toBeDefined();
+				});
+				work.resolve();
+				await evicted.result;
+			});
+
 			it("should suspend at once when every branch is waiting and wake at the deadline", async () => {
 				const workflow = async (ctx: WorkflowContextInterface) =>
 					await ctx.race("timeout-race", [
