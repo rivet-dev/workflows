@@ -1,6 +1,11 @@
 import { queue, setup, workflow } from "@rivet-dev/workflows";
 
-async function chargeCard(orderId: string): Promise<string> {
+async function chargeCard(
+	orderId: string,
+	signal: AbortSignal,
+): Promise<string> {
+	// Pass `signal` to fetch() or other cancellable APIs so timed-out attempts stop.
+	void signal;
 	return `charge-${orderId}`;
 }
 export const timeoutActor = workflow({
@@ -22,7 +27,8 @@ export const timeoutActor = workflow({
 				maxRetries: 5,
 				retryBackoffBase: 200,
 				retryBackoffMax: 2000,
-				run: async (_loopCtx) => await chargeCard(message.body.orderId),
+				run: async (step) =>
+					await chargeCard(message.body.orderId, step.abortSignal),
 			});
 			await loopCtx.step("save-charge", async (step) => {
 				step.state.lastChargeId = chargeId;

@@ -172,6 +172,8 @@ Use step timeouts and retries for slow or flaky dependencies.
 
 Step timeouts are critical by default and fail immediately. Set `retryOnTimeout: true` if a timeout should retry like any other error using `maxRetries`.
 
+Each step attempt receives a per-attempt `AbortSignal` (`step.abortSignal` in workflow actors, or the `signal` parameter passed to `run` in the low-level engine) that aborts when the step times out, when an enclosing `race` cancels the branch, or when the actor is evicted. Pass it to cancellable APIs like `fetch(url, { signal: step.abortSignal })` so timed-out attempts stop instead of continuing in the background. For remote side effects that may already have reached a provider before abort, use idempotency keys as well.
+
 Workflows use roll-forward semantics everywhere. When a step throws, any `state` or `vars` mutations it made before failing are never rolled back, whether the step retries or the failure is caught by `tryStep` or `try`. The next attempt observes whatever the failed attempt already wrote, so write steps idempotently: check before you increment, or move the mutation after the fallible work.
 
 <CodeSnippet file="examples/docs/actors-workflows/timeouts.ts" />

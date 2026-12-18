@@ -823,6 +823,163 @@ for (const mode of modes) {
 			expect(driver.batchCalls).toBe(2);
 		});
 
+		function waitForAbort(
+			signal: AbortSignal,
+			onAbort?: (reason: unknown) => void,
+		): Promise<never> {
+			return new Promise((_, reject) => {
+				signal.addEventListener(
+					"abort",
+					() => {
+						onAbort?.(signal.reason);
+						reject(new Error("aborted"));
+					},
+					{ once: true },
+				);
+			});
+		}
+
+		it("should abort the attempt signal on timeout and give retries a fresh signal", async () => {
+			const applied: number[] = [];
+			const reasons: unknown[] = [];
+			let attempts = 0;
+			let parentSignal: AbortSignal | undefined;
+
+			const workflow = async (ctx: WorkflowContextInterface) => {
+				parentSignal = ctx.abortSignal;
+				return await ctx.step({
+					name: "charge",
+					timeout: 20,
+					retryOnTimeout: true,
+					maxRetries: 1,
+					retryBackoffBase: 5,
+					retryBackoffMax: 5,
+					run: async (signal) => {
+						const attempt = ++attempts;
+						if (attempt === 1) {
+							return await waitForAbort(signal, (r) => reasons.push(r));
+						}
+						expect(signal.aborted).toBe(false);
+						applied.push(attempt);
+						return "charge-2";
+					},
+				});
+			};
+
+			let result = await runWorkflow("wf-1", workflow, undefined, driver, {
+				mode,
+			}).result;
+			if (mode === "yield") {
+				expect(result.state).toBe("sleeping");
+				await new Promise((r) => setTimeout(r, 15));
+				result = await runWorkflow("wf-1", workflow, undefined, driver, {
+					mode,
+				}).result;
+			}
+
+			expect(result).toEqual({ state: "completed", output: "charge-2" });
+			expect(applied).toEqual([2]);
+			expect(reasons.map((r) => (r as Error).name)).toEqual(["StepTimeoutError"]);
+			expect(parentSignal?.aborted).toBe(false);
+			expect(
+				parentSignal ? getEventListeners(parentSignal, "abort") : [],
+			).toHaveLength(0);
+		});
+
+		it("should abort the attempt signal on critical and tryStep timeouts without aborting subsequent steps", async () => {
+			let criticalReason: unknown;
+			const criticalWf = async (ctx: WorkflowContextInterface) =>
+				await ctx.step({
+					name: "charge",
+					timeout: 20,
+					run: (signal) => waitForAbort(signal, (r) => { criticalReason = r; }),
+				});
+
+			await expect(
+				runWorkflow("wf-critical", criticalWf, undefined, driver, { mode }).result,
+			).rejects.toThrow(CriticalError);
+			expect((criticalReason as Error).name).toBe("StepTimeoutError");
+
+			let nextSignalAborted: boolean | undefined;
+			const tryWf = async (ctx: WorkflowContextInterface) => ({
+				first: await ctx.tryStep({
+					name: "slow",
+					timeout: 20,
+					run: (signal) => waitForAbort(signal),
+				}),
+				second: await ctx.step("after", async (signal) => {
+					nextSignalAborted = signal.aborted;
+					return "ok";
+				}),
+			});
+
+			const tryResult = await runWorkflow(
+				"wf-try",
+				tryWf,
+				undefined,
+				new InMemoryDriver(),
+				{ mode },
+			).result;
+			expect(tryResult.state).toBe("completed");
+			expect(tryResult.output).toMatchObject({
+				first: { ok: false, failure: { kind: "timeout" } },
+				second: "ok",
+			});
+			expect(nextSignalAborted).toBe(false);
+		});
+
+		it("should forward race cancellation and eviction to the step attempt signal", async () => {
+			let raceAborted = false;
+			const raceResult = await runWorkflow(
+				"wf-race",
+				async (ctx) =>
+					await ctx.race("r", [
+						{ name: "fast", run: (b) => b.step("win", async () => "ok") },
+						{
+							name: "slow",
+							run: (b) =>
+								b.step("lose", (s) => waitForAbort(s, () => { raceAborted = true; })),
+						},
+					]),
+				undefined,
+				driver,
+				{ mode },
+			).result;
+			expect(raceResult).toEqual({
+				state: "completed",
+				output: { winner: "fast", value: "ok" },
+			});
+			expect(raceAborted).toBe(true);
+
+			let evictAborted = false;
+			let started!: () => void;
+			const stepStarted = new Promise<void>((r) => { started = r; });
+			const handle = runWorkflow(
+				"wf-evict",
+				async (ctx) =>
+					await ctx.step("work", (signal) =>
+						new Promise<string>((resolve) => {
+							signal.addEventListener(
+								"abort",
+								() => {
+									evictAborted = true;
+									resolve("finished");
+								},
+								{ once: true },
+							);
+							started();
+						}),
+					),
+				undefined,
+				new InMemoryDriver(),
+				{ mode },
+			);
+			await stepStarted;
+			handle.evict();
+			expect((await handle.result).state).toBe("completed");
+			expect(evictAborted).toBe(true);
+		});
+
 		it("should commit error but not output to step entry on failure", async () => {
 			const workflow = async (ctx: WorkflowContextInterface) => {
 				return await ctx.step({
