@@ -28,6 +28,7 @@ import {
 	emptyLocation,
 	isLocationPrefix,
 	locationToKey,
+	namedLocationToKey,
 	registerName,
 } from "./location.js";
 import {
@@ -633,7 +634,7 @@ export class WorkflowContextImpl implements WorkflowContextInterface {
 	 * Throws HistoryDivergedError if duplicate detected.
 	 */
 	private checkDuplicateName(name: string): void {
-		const fullKey = `${locationToKey(this.storage, this.currentLocation)}/${name}`;
+		const fullKey = namedLocationToKey(this.storage, this.currentLocation, name);
 		if (this.usedNamesInExecution.has(fullKey)) {
 			throw new HistoryDivergedError(
 				`Duplicate entry name "${name}" at location "${locationToKey(this.storage, this.currentLocation)}". ` +
@@ -963,10 +964,11 @@ export class WorkflowContextImpl implements WorkflowContextInterface {
 
 		// Check for duplicate name in current execution
 		this.checkDuplicateName(config.name);
-		const parentKey = locationToKey(this.storage, this.currentLocation);
-		const candidateKey = parentKey
-			? `${parentKey}/${config.name}`
-			: config.name;
+		const candidateKey = namedLocationToKey(
+			this.storage,
+			this.currentLocation,
+			config.name,
+		);
 		if (!this.storage.history.entries.has(candidateKey)) {
 			this.validateComplete();
 		}
@@ -2887,7 +2889,11 @@ export class WorkflowContextImpl implements WorkflowContextInterface {
 		// Mark this entry as visited for validateComplete
 		this.markVisited(key);
 		if (originalType === "message") {
-			const generatedKeyPrefix = `${key}:`;
+			const generatedKeyPrefix = namedLocationToKey(
+				this.storage,
+				this.currentLocation,
+				`${name}:`,
+			);
 			for (const existingKey of this.storage.history.entries.keys()) {
 				if (existingKey.startsWith(generatedKeyPrefix)) {
 					this.markVisited(existingKey);

@@ -28,7 +28,11 @@ import {
 	parseEntryMetadataKey,
 	parseNameKey,
 } from "./keys.js";
-import { isLocationPrefix, locationToKey } from "./location.js";
+import {
+	isLocationPrefix,
+	locationToDisplayString,
+	locationToKey,
+} from "./location.js";
 import type {
 	Entry,
 	EntryKind,
@@ -74,10 +78,13 @@ export function createHistorySnapshot(
 	}
 
 	const entries: WorkflowHistoryEntry[] = [];
-	const entryKeys = Array.from(storage.history.entries.keys()).sort();
-	for (const key of entryKeys) {
-		const entry = storage.history.entries.get(key);
-		if (!entry) continue;
+	const orderedEntries = Array.from(storage.history.entries.values(), (entry) => ({
+		entry,
+		displayKey: locationToDisplayString(storage, entry.location),
+	})).sort((a, b) =>
+		a.displayKey < b.displayKey ? -1 : a.displayKey > b.displayKey ? 1 : 0,
+	);
+	for (const { entry } of orderedEntries) {
 		const { dirty, ...rest } = entry;
 		entries.push(rest);
 	}
