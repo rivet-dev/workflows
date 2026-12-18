@@ -797,11 +797,9 @@ export async function replayWorkflowFromStep(
 		if (a.metadata.createdAt !== b.metadata.createdAt) {
 			return a.metadata.createdAt - b.metadata.createdAt;
 		}
-		// Keep replay boundaries stable for existing equal-timestamp entries.
-		// Only formerly colliding display paths need the encoded tie-breaker.
-		return a.displayKey === b.displayKey
-			? a.key.localeCompare(b.key)
-			: a.displayKey.localeCompare(b.displayKey);
+		// Keep the legacy comparator, including collation-equivalent Unicode
+		// paths. Stable sorting preserves their persisted order on ties.
+		return a.displayKey.localeCompare(b.displayKey);
 	});
 
 	let entriesToDelete = ordered;

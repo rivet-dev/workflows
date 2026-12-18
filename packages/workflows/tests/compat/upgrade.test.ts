@@ -52,7 +52,8 @@ async function runFixtureProcess(options: {
 	if (options.input) args.push("--input", options.input);
 	const { stdout, stderr } = await execFileAsync(tsx, args, {
 		cwd: workspaceRoot,
-		env: { ...process.env, NO_COLOR: "1" },
+		// Loader cache writes/expiration must not consume the fixture's clock ticks.
+		env: { ...process.env, NO_COLOR: "1", TSX_DISABLE_CACHE: "1" },
 		maxBuffer: 8 * 1024 * 1024,
 	});
 	if (stderr.trim()) throw new Error(stderr);

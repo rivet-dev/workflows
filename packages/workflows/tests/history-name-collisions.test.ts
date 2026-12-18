@@ -449,6 +449,48 @@ it("preserves existing replay boundaries when reserved names have equal timestam
 	expect((await loadStorage(driver)).history.entries.size).toBe(1);
 });
 
+it.each([
+	"ABC",
+	"ACB",
+	"BAC",
+	"BCA",
+	"CAB",
+	"CBA",
+])("preserves stable replay ties for Unicode-equivalent paths registered in order %s", async (order) => {
+	const driver = newDriver();
+	const storage = createStorage();
+	const ids: Record<string, string> = {};
+	for (const label of order) {
+		// A and B have identical display paths; C is canonically equivalent.
+		const location =
+			label === "B"
+				? appendName(storage, appendName(storage, [], "x"), "é")
+				: appendName(storage, [], label === "A" ? "x/é" : "x/e\u0301");
+		const entry = createEntry(location, {
+			type: "step",
+			data: { output: label },
+		});
+		setEntry(storage, location, entry);
+		ids[label] = entry.id;
+		const metadata = getOrCreateMetadata(storage, entry.id);
+		metadata.status = "completed";
+		metadata.createdAt = 1;
+	}
+	await flush(storage, driver);
+	const snapshot = await replayWorkflowFromStep("wf", driver, ids.B);
+	// The legacy comparator regards all three paths as equal. Preserve
+	// their persisted order instead of deleting an earlier side effect.
+	const expected = [...order.slice(0, order.indexOf("B"))].map(
+		(label) => ids[label],
+	);
+	expect(snapshot.entries.map((entry) => entry.id).sort()).toEqual(
+		expected.sort(),
+	);
+	expect((await loadStorage(driver)).history.entries.size).toBe(
+		expected.length,
+	);
+});
+
 it("preserves history snapshot ordering for existing distinct names", () => {
 	const storage = createStorage();
 	for (const name of ["a", "~"]) {
