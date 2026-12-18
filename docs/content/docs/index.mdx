@@ -67,6 +67,10 @@ loop iterations, nested scopes, and parallel branches. Pass it to a provider
 that supports idempotency keys to deduplicate an external operation when a step
 executes again after a crash.
 
+Explicit recovery or replay also keeps the same key for the same workflow and
+step location. To request a new external operation, use a new workflow identity
+or a distinct application operation/version namespace.
+
 <CodeSnippet file="examples/docs/actors-workflows/idempotency.ts" />
 
 The key is read-only and opaque: store or pass it without parsing its format.

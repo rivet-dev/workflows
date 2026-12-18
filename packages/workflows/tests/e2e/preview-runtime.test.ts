@@ -7,18 +7,21 @@ import { expect, test } from "vitest";
 import { setup, workflow } from "../../src/mod";
 
 const sleepAcrossWake = workflow({
-	state: { completed: [] as string[] },
+	state: { completed: [] as string[], stepKeys: [] as string[] },
 	run: async (ctx) => {
 		await ctx.step("before-sleep", async (step) => {
+			step.state.stepKeys.push(step.stepKey);
 			step.state.completed.push("before-sleep");
 		});
 		await ctx.sleep("sleep", 100);
 		await ctx.step("after-sleep", async (step) => {
+			step.state.stepKeys.push(step.stepKey);
 			step.state.completed.push("after-sleep");
 		});
 	},
 	actions: {
 		getCompleted: (ctx) => ctx.state.completed,
+		getStepKeys: (ctx) => ctx.state.stepKeys,
 	},
 	options: {
 		sleepTimeout: 20,
@@ -122,11 +125,18 @@ test("published runtime resumes a sleeping workflow exactly once", async (contex
 		}
 
 		expect(completed).toEqual(["before-sleep", "after-sleep"]);
+		const stepKeys = await handle.getStepKeys();
+		expect(stepKeys).toHaveLength(2);
+		for (const key of stepKeys) expect(key).toBeTypeOf("string");
+		expect(stepKeys[0].length).toBeGreaterThan(0);
+		expect(stepKeys[1].length).toBeGreaterThan(0);
+		expect(stepKeys[0]).not.toBe(stepKeys[1]);
 		await new Promise((resolve) => setTimeout(resolve, 150));
 		expect(await handle.getCompleted()).toEqual([
 			"before-sleep",
 			"after-sleep",
 		]);
+		expect(await handle.getStepKeys()).toEqual(stepKeys);
 	} finally {
 		await cleanup();
 	}

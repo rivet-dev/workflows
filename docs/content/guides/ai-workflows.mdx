@@ -82,7 +82,7 @@ Each job is its own `aiJob` workflow, keyed by the job id. It waits for a `start
 
 <CodeSnippet file="examples/docs/guides/ai-workflows/ai-job.ts" title="ai-job.ts" highlight="retries,extract" />
 
-- `ctx.step` records the step's return value. After a crash or a deploy, the workflow replays and gets the recorded value back instead of calling the model again, so you never pay twice for the same answer.
+- `ctx.step` records the step's return value. Replay reuses a recorded answer instead of calling the model again. If the process dies after the provider answers but before the result is saved, the call can run again and incur another charge. When the provider supports deduplication, use a [stable step idempotency key](/workflows/docs#idempotency-keys-for-external-side-effects).
 - `MODEL_STEP` gives model calls up to 7 attempts. The first retry waits 4 seconds and the wait doubles up to 60 seconds, which is enough for most rate limits to clear. The workflow sleeps durably between attempts, so a long wait does not hold a process.
 - Model calls can be slow, so the step timeout is 2 minutes instead of the default 30 seconds. `retryOnTimeout` makes a timeout retry like any other error.
 - If the model replies with invalid JSON, `JSON.parse` throws and the step asks again.
