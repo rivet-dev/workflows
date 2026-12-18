@@ -89,6 +89,7 @@ export type {
 	SleepState,
 	StepConfig,
 	StepEntry,
+	StepRunContext,
 	Storage,
 	TryBlockCatchKind,
 	TryBlockConfig,
@@ -258,9 +259,13 @@ function createEvictionWait(signal: AbortSignal): {
 function createRollbackContext(
 	workflowId: string,
 	abortController: AbortController,
+	stepKey: string,
 ): RollbackContextInterface {
 	return {
 		workflowId,
+		get stepKey() {
+			return stepKey;
+		},
 		abortSignal: abortController.signal,
 		isEvicted: () => abortController.signal.aborted,
 	};
@@ -324,8 +329,6 @@ async function executeRollback<TInput, TOutput>(
 		return;
 	}
 
-	const rollbackContext = createRollbackContext(workflowId, abortController);
-
 	for (let i = rollbackActions.length - 1; i >= 0; i--) {
 		if (abortController.signal.aborted) {
 			throw new EvictedError();
@@ -336,6 +339,12 @@ async function executeRollback<TInput, TOutput>(
 		if (metadata.rollbackCompletedAt !== undefined) {
 			continue;
 		}
+
+		const rollbackContext = createRollbackContext(
+			workflowId,
+			abortController,
+			action.stepKey,
+		);
 
 		let rollbackEvent: WorkflowErrorEvent | undefined;
 		try {

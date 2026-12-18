@@ -396,9 +396,21 @@ export interface WorkflowMessageDriver {
 }
 
 /**
+ * Identity of the logical step executing a callback.
+ */
+export interface StepRunContext {
+	/**
+	 * Opaque key scoped to this workflow and step location, including loop
+	 * iterations and branches. Stable across retries and re-execution after
+	 * restarts. Treat the format as opaque rather than parsing it.
+	 */
+	readonly stepKey: string;
+}
+
+/**
  * Context available to rollback handlers.
  */
-export interface RollbackContextInterface {
+export interface RollbackContextInterface extends StepRunContext {
 	readonly workflowId: string;
 	readonly abortSignal: AbortSignal;
 	isEvicted(): boolean;
@@ -409,7 +421,7 @@ export interface RollbackContextInterface {
  */
 export interface StepConfig<T> {
 	name: string;
-	run: () => Promise<T>;
+	run: (ctx: StepRunContext) => Promise<T>;
 	rollback?: (ctx: RollbackContextInterface, output: T) => Promise<void>;
 	/** If true, step result is not persisted (use for idempotent operations). */
 	ephemeral?: boolean;
@@ -521,10 +533,13 @@ export interface WorkflowContextInterface {
 	readonly abortSignal: AbortSignal;
 	readonly queue: WorkflowQueue;
 
-	step<T>(name: string, run: () => Promise<T>): Promise<T>;
+	step<T>(name: string, run: (ctx: StepRunContext) => Promise<T>): Promise<T>;
 	step<T>(config: StepConfig<T>): Promise<T>;
 
-	tryStep<T>(name: string, run: () => Promise<T>): Promise<TryStepResult<T>>;
+	tryStep<T>(
+		name: string,
+		run: (ctx: StepRunContext) => Promise<T>,
+	): Promise<TryStepResult<T>>;
 	tryStep<T>(config: TryStepConfig<T>): Promise<TryStepResult<T>>;
 
 	try<T>(
@@ -535,9 +550,7 @@ export interface WorkflowContextInterface {
 
 	loop<T>(
 		name: string,
-		run: (
-			ctx: WorkflowContextInterface,
-		) => LoopIterationResult<undefined, T>,
+		run: (ctx: WorkflowContextInterface) => LoopIterationResult<undefined, T>,
 	): Promise<T>;
 	loop<S, T>(config: LoopConfig<S, T>): Promise<T>;
 

@@ -199,4 +199,93 @@ describe("workflow RivetKit integration", () => {
 		});
 		expect(nextRegistration.inspector.workflow).not.toBe(firstAdapter);
 	});
+
+	test("passes step identities through both step and tryStep overloads", async () => {
+		const keys: string[] = [];
+		const run = workflow(async (ctx) => {
+			await ctx.step("short", async (step) => {
+				keys.push(step.stepKey);
+			});
+			await ctx.step({
+				name: "configured",
+				run: async (step) => {
+					keys.push(step.stepKey);
+				},
+			});
+			await ctx.tryStep("try-short", async (step) => {
+				keys.push(step.stepKey);
+			});
+			await ctx.tryStep({
+				name: "try-configured",
+				run: async (step) => {
+					keys.push(step.stepKey);
+				},
+			});
+		});
+		const { ctx, waitUntil } = createRunContext();
+		await run(ctx as never);
+		await Promise.all(waitUntil);
+		expect(keys).toHaveLength(4);
+		for (const key of keys) expect(key).toBeTypeOf("string");
+		expect(new Set(keys).size).toBe(4);
+	});
+
+	test("keeps overlapping branch step contexts independent", async () => {
+		const gate = Promise.withResolvers<void>();
+		const keys: string[][] = [];
+		let started = 0;
+		const run = workflow(async (ctx) => {
+			await ctx.join(
+				"parallel",
+				Object.fromEntries(
+					["a", "b"].map((name) => [
+						name,
+						{
+							run: async (branch: typeof ctx) =>
+								branch.step("send", async (step) => {
+									const before = step.stepKey;
+									if (++started === 2) gate.resolve();
+									await gate.promise;
+									keys.push([before, step.stepKey]);
+								}),
+						},
+					]),
+				),
+			);
+		});
+		const { ctx, waitUntil } = createRunContext();
+		await run(ctx as never);
+		await Promise.all(waitUntil);
+		expect(keys).toHaveLength(2);
+		for (const [before, after] of keys) {
+			expect(before).toBeTypeOf("string");
+			expect(after).toBe(before);
+		}
+		expect(keys[0][0]).not.toBe(keys[1][0]);
+	});
+
+	test("passes the originating identity to actor rollback callbacks", async () => {
+		const forward: string[] = [];
+		const backward: string[] = [];
+		const run = workflow(async (ctx) => {
+			await ctx.rollbackCheckpoint("start");
+			for (const name of ["first", "second"]) {
+				await ctx.step({
+					name,
+					run: async (step) => {
+						forward.push(step.stepKey);
+					},
+					rollback: async (step) => {
+						backward.push(step.stepKey);
+					},
+				});
+			}
+			throw new Error("undo");
+		});
+		const { ctx } = createRunContext();
+		await expect(run(ctx as never)).rejects.toThrow("undo");
+		expect(forward).toHaveLength(2);
+		for (const key of forward) expect(key).toBeTypeOf("string");
+		expect(backward).toEqual([...forward].reverse());
+	});
 });

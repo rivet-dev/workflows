@@ -59,6 +59,23 @@ Use this when the workflow should initialize resources, process queued commands,
 
 Use non-step workflow code for control flow only: queue waits, sleeps, loops, joins, races, and rollback boundaries. Keep Actor-local side effects in steps.
 
+### Idempotency keys for external side effects
+
+Inside `step` and `tryStep` callbacks, `step.stepKey` identifies the logical step.
+It stays the same across retries and restarts, and differs between workflows,
+loop iterations, nested scopes, and parallel branches. Pass it to a provider
+that supports idempotency keys to deduplicate an external operation when a step
+executes again after a crash.
+
+<CodeSnippet file="examples/docs/actors-workflows/idempotency.ts" />
+
+The key is read-only and opaque: store or pass it without parsing its format.
+Adapt it to your provider's length and character requirements if needed, using
+a deterministic encoding or hash. It does not itself make external effects
+exactly once; the provider must enforce deduplication. Use separate derived keys
+for multiple external operations within one step. Rollback callbacks receive the
+originating step's key, so derive a different operation key for compensation.
+
 ### Handling terminal failures as data
 
 Use `tryStep` when a step failure should produce data instead of failing the whole workflow.
