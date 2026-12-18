@@ -172,7 +172,7 @@ import {
 	buildWorkflowOutputKey,
 	buildWorkflowStateKey,
 } from "./keys.js";
-import { isLocationPrefix } from "./location.js";
+import { isLocationPrefix, locationToDisplayString } from "./location.js";
 import {
 	createHistorySnapshot,
 	flush,
@@ -788,6 +788,7 @@ export async function replayWorkflowFromStep(
 			async ([key, entry]) => ({
 				key,
 				entry,
+				displayKey: locationToDisplayString(storage, entry.location),
 				metadata: await loadMetadata(storage, driver, entry.id),
 			}),
 		),
@@ -796,7 +797,11 @@ export async function replayWorkflowFromStep(
 		if (a.metadata.createdAt !== b.metadata.createdAt) {
 			return a.metadata.createdAt - b.metadata.createdAt;
 		}
-		return a.key.localeCompare(b.key);
+		// Keep replay boundaries stable for existing equal-timestamp entries.
+		// Only formerly colliding display paths need the encoded tie-breaker.
+		return a.displayKey === b.displayKey
+			? a.key.localeCompare(b.key)
+			: a.displayKey.localeCompare(b.displayKey);
 	});
 
 	let entriesToDelete = ordered;

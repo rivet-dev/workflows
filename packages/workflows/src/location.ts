@@ -39,18 +39,68 @@ export function resolveName(storage: Storage, index: NameIndex): string {
 	return name;
 }
 
+// Reserve path separators, loop markers, and the escape character. A bare
+// escape represents an empty name, so every named component is nonempty.
+function nameToKey(name: string): string {
+	if (name === "") return "%";
+	return name.replace(/[%/~]/g, (character) => {
+		switch (character) {
+			case "%":
+				return "%25";
+			case "/":
+				return "%2F";
+			default:
+				return "%7E";
+		}
+	});
+}
+
 /**
- * Convert a location to a KV key string.
- * Named entries use their string name, loop iterations use ~N format.
+ * Convert a location to an in-memory history key, not a persisted binary key.
+ * Named components escape %, /, and ~; an empty name becomes %. Ordinary
+ * names and canonical loop iteration keys (~N) keep their existing format.
  */
 export function locationToKey(storage: Storage, location: Location): string {
 	return location
-		.map((segment) => {
+		.map((segment, index) => {
 			if (typeof segment === "number") {
-				return resolveName(storage, segment);
+				return nameToKey(resolveName(storage, segment));
 			}
-			return `~${segment.iteration}`;
+			// Engine loops place their name immediately before the iteration.
+			// Retain the loop identity for other locations accepted by this helper.
+			return location[index - 1] === segment.loop
+				? `~${segment.iteration}`
+				: `~${segment.iteration}:${segment.loop}`;
 		})
+		.join("/");
+}
+
+/** Compute a named child's key without registering a potentially invalid name. */
+export function namedLocationToKey(
+	storage: Storage,
+	location: Location,
+	name: string,
+): string {
+	const parentKey = locationToKey(storage, location);
+	return location.length === 0
+		? nameToKey(name)
+		: `${parentKey}/${nameToKey(name)}`;
+}
+
+/**
+ * Preserve the legacy human-readable ordering of history paths. This string
+ * is ambiguous and must never be used to look up or identify an entry.
+ */
+export function locationToDisplayString(
+	storage: Storage,
+	location: Location,
+): string {
+	return location
+		.map((segment) =>
+			typeof segment === "number"
+				? resolveName(storage, segment)
+				: `~${segment.iteration}`,
+		)
 		.join("/");
 }
 
