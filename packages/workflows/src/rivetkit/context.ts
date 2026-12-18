@@ -21,6 +21,7 @@ import type {
 	LoopConfig,
 	LoopResult,
 	StepConfig,
+	StepRunContext,
 	TryBlockConfig,
 	TryBlockResult,
 	TryStepConfig,
@@ -301,6 +302,7 @@ export class WorkflowStepContext<
 		TQueues
 	>;
 	#active = true;
+	#stepKey?: string;
 
 	constructor(
 		runCtx: RunContext<
@@ -313,8 +315,10 @@ export class WorkflowStepContext<
 			TEvents,
 			TQueues
 		>,
+		step?: StepRunContext,
 	) {
 		this.#runCtx = runCtx;
+		this.#stepKey = step?.stepKey;
 	}
 
 	[DEACTIVATE_STEP](): void {
@@ -329,6 +333,16 @@ export class WorkflowStepContext<
 
 	get actorId(): string {
 		return this.#runCtx.actorId;
+	}
+
+	/** Opaque identity of the logical step, stable across retries and restarts. */
+	get stepKey(): string {
+		if (this.#stepKey === undefined) {
+			throw new Error(
+				"stepKey is only available inside workflow step callbacks",
+			);
+		}
+		return this.#stepKey;
 	}
 
 	get name(): string {
@@ -604,16 +618,16 @@ export class WorkflowContext<
 			}
 			const stepRun = run;
 			return await this.#wrapActive(() =>
-				this.#inner.step(nameOrConfig, () => this.#runStep(stepRun)),
+				this.#inner.step(nameOrConfig, (step) => this.#runStep(stepRun, step)),
 			);
 		}
 		const stepConfig = nameOrConfig;
 		const rollback = stepConfig.rollback;
 		const config: StepConfig<T> = {
 			...stepConfig,
-			run: () => this.#runStep(stepConfig.run),
+			run: (step) => this.#runStep(stepConfig.run, step),
 			rollback: rollback
-				? (_ctx, output) => this.#runRollback(rollback, output)
+				? (step, output) => this.#runRollback(rollback, output, step)
 				: undefined,
 		};
 		return await this.#wrapActive(() => this.#inner.step(config));
@@ -678,16 +692,18 @@ export class WorkflowContext<
 			}
 			const stepRun = run;
 			return await this.#wrapActive(() =>
-				this.#inner.tryStep(nameOrConfig, () => this.#runStep(stepRun)),
+				this.#inner.tryStep(nameOrConfig, (step) =>
+					this.#runStep(stepRun, step),
+				),
 			);
 		}
 		const stepConfig = nameOrConfig;
 		const rollback = stepConfig.rollback;
 		const config: TryStepConfig<T> = {
 			...stepConfig,
-			run: () => this.#runStep(stepConfig.run),
+			run: (step) => this.#runStep(stepConfig.run, step),
 			rollback: rollback
-				? (_ctx, output) => this.#runRollback(rollback, output)
+				? (step, output) => this.#runRollback(rollback, output, step)
 				: undefined,
 		};
 		return await this.#wrapActive(() => this.#inner.tryStep(config));
@@ -954,6 +970,7 @@ export class WorkflowContext<
 			TEvents,
 			TQueues
 		>,
+		step: StepRunContext,
 	): Promise<T> {
 		const stepCtx = new WorkflowStepContext<
 			TState,
@@ -964,7 +981,7 @@ export class WorkflowContext<
 			TDatabase,
 			TEvents,
 			TQueues
-		>(this.#runCtx);
+		>(this.#runCtx, step);
 
 		try {
 			return await run(stepCtx);
@@ -1005,6 +1022,7 @@ export class WorkflowContext<
 			TQueues
 		>,
 		output: T,
+		step: StepRunContext,
 	): Promise<void> {
 		const stepCtx = new WorkflowStepContext<
 			TState,
@@ -1015,7 +1033,7 @@ export class WorkflowContext<
 			TDatabase,
 			TEvents,
 			TQueues
-		>(this.#runCtx);
+		>(this.#runCtx, step);
 		try {
 			await rollback(stepCtx, output);
 		} finally {

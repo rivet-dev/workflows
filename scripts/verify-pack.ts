@@ -125,7 +125,7 @@ try {
 		await writeFile(
 			join(fixture, "smoke.ts"),
 			[
-				'import { actor, setup, workflow } from "@rivet-dev/workflows";',
+				'import { actor, setup, workflow, type StepRunContext } from "@rivet-dev/workflows";',
 				'import { InMemoryDriver } from "@rivet-dev/workflows/testing";',
 				"const worker = actor({ actions: { ping: () => 'pong' } });",
 				"const definition = workflow({",
@@ -134,6 +134,9 @@ try {
 				"  run: async (ctx) => {",
 				'    await ctx.step("typed", async (step) => {',
 				'      step.log.info("compiled");',
+				"      const key: string = step.stepKey;",
+				"      const identity: StepRunContext = step;",
+				"      void key; void identity;",
 				'      await step.db.execute("SELECT 1");',
 				"      step.state.count++;",
 				"      return 1;",

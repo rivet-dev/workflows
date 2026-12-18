@@ -29,6 +29,7 @@ import {
 	isLocationPrefix,
 	locationToKey,
 	registerName,
+	resolveName,
 } from "./location.js";
 import {
 	collectDeletionsForPrefix,
@@ -52,6 +53,7 @@ import type {
 	Message,
 	RollbackContextInterface,
 	StepConfig,
+	StepRunContext,
 	Storage,
 	TryBlockCatchKind,
 	TryBlockConfig,
@@ -96,6 +98,23 @@ const DEFAULT_TRY_BLOCK_CATCH: readonly TryBlockCatchKind[] = [
 const QUEUE_HISTORY_MESSAGE_MARKER = "__rivetWorkflowQueueMessage";
 const TRY_STEP_FAILURE_SYMBOL = Symbol("workflow.try-step.failure");
 const TRY_BLOCK_FAILURE_SYMBOL = Symbol("workflow.try-block.failure");
+
+function createStepRunContext(
+	workflowId: string,
+	storage: Storage,
+	location: Location,
+): StepRunContext {
+	// Resolve registry indices and retain segment types so arbitrary names and
+	// workflow IDs cannot collide with path delimiters or loop markers.
+	const path = location.map((segment) =>
+		typeof segment === "number"
+			? ["name", resolveName(storage, segment)]
+			: ["loop", resolveName(storage, segment.loop), segment.iteration],
+	);
+	return Object.freeze({
+		stepKey: JSON.stringify(["rivet-step-v1", workflowId, path]),
+	});
+}
 
 /**
  * Calculate backoff delay with exponential backoff.
@@ -410,6 +429,7 @@ function selectControlFlowError(
  */
 export interface RollbackAction<T = unknown> {
 	entryId: string;
+	stepKey: string;
 	name: string;
 	output: T;
 	rollback: (ctx: RollbackContextInterface, output: T) => Promise<void>;
@@ -662,6 +682,7 @@ export class WorkflowContextImpl implements WorkflowContextInterface {
 	private registerRollbackAction<T>(
 		config: StepConfig<T>,
 		entryId: string,
+		stepKey: string,
 		output: T,
 		metadata: EntryMetadata,
 	): void {
@@ -673,6 +694,7 @@ export class WorkflowContextImpl implements WorkflowContextInterface {
 		}
 		this.rollbackActions?.push({
 			entryId,
+			stepKey,
 			name: config.name,
 			output: output as unknown,
 			rollback: config.rollback as (
@@ -805,7 +827,7 @@ export class WorkflowContextImpl implements WorkflowContextInterface {
 
 	async step<T>(
 		nameOrConfig: string | StepConfig<T>,
-		run?: () => Promise<T>,
+		run?: (ctx: StepRunContext) => Promise<T>,
 	): Promise<T> {
 		this.assertNotInProgress();
 		this.checkEvicted();
@@ -825,7 +847,7 @@ export class WorkflowContextImpl implements WorkflowContextInterface {
 
 	async tryStep<T>(
 		nameOrConfig: string | TryStepConfig<T>,
-		run?: () => Promise<T>,
+		run?: (ctx: StepRunContext) => Promise<T>,
 	): Promise<TryStepResult<T>> {
 		const config =
 			typeof nameOrConfig === "string"
@@ -1098,7 +1120,9 @@ export class WorkflowContextImpl implements WorkflowContextInterface {
 		try {
 			// Execute with timeout
 			const output = await this.executeWithTimeout(
-				config.run(),
+				config.run(
+					createStepRunContext(this.workflowId, this.storage, location),
+				),
 				timeout,
 				config.name,
 			);
@@ -1279,7 +1303,13 @@ export class WorkflowContextImpl implements WorkflowContextInterface {
 		}
 
 		const output = existing.kind.data.output as T;
-		this.registerRollbackAction(config, existing.id, output, metadata);
+		this.registerRollbackAction(
+			config,
+			existing.id,
+			createStepRunContext(this.workflowId, this.storage, location).stepKey,
+			output,
+			metadata,
+		);
 
 		return output;
 	}

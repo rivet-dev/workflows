@@ -2,6 +2,7 @@ import { type AnyActorDefinition, queue } from "rivetkit";
 import type { ActorHandle } from "rivetkit/client";
 import type { DatabaseProvider, RawAccess } from "rivetkit/db";
 import { describe, expectTypeOf, test } from "vitest";
+import type { StepRunContext } from "../../src/mod";
 import {
 	type WorkflowContextOf,
 	type WorkflowStepContextOf,
@@ -21,6 +22,7 @@ const definition = workflow({
 	},
 	run: async (ctx) => {
 		await ctx.step("typed", async (step) => {
+			expectTypeOf(step.stepKey).toEqualTypeOf<string>();
 			expectTypeOf(step.state.count).toEqualTypeOf<number>();
 			expectTypeOf(step.db).toEqualTypeOf<RawAccess>();
 			await step.queue.send("jobs", { id: "one" });
@@ -70,6 +72,12 @@ describe("workflow actor types", () => {
 			WorkflowStepContextOf<typeof definition>["state"]
 		>().toEqualTypeOf<{ count: number }>();
 		expectTypeOf(customDatabaseDefinition).toMatchTypeOf<AnyActorDefinition>();
+		expectTypeOf<StepRunContext>().toEqualTypeOf<{
+			readonly stepKey: string;
+		}>();
+		expectTypeOf<
+			Pick<WorkflowStepContextOf<typeof definition>, "stepKey">
+		>().toEqualTypeOf<{ readonly stepKey: string }>();
 		expectTypeOf(invalidDatabaseIsRejected).toBeFunction();
 	});
 });
