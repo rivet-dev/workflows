@@ -805,7 +805,7 @@ export class WorkflowContextImpl implements WorkflowContextInterface {
 
 	async step<T>(
 		nameOrConfig: string | StepConfig<T>,
-		run?: () => Promise<T>,
+		run?: (signal: AbortSignal) => Promise<T>,
 	): Promise<T> {
 		this.assertNotInProgress();
 		this.checkEvicted();
@@ -825,7 +825,7 @@ export class WorkflowContextImpl implements WorkflowContextInterface {
 
 	async tryStep<T>(
 		nameOrConfig: string | TryStepConfig<T>,
-		run?: () => Promise<T>,
+		run?: (signal: AbortSignal) => Promise<T>,
 	): Promise<TryStepResult<T>> {
 		const config =
 			typeof nameOrConfig === "string"
@@ -1098,7 +1098,7 @@ export class WorkflowContextImpl implements WorkflowContextInterface {
 		try {
 			// Execute with timeout
 			const output = await this.executeWithTimeout(
-				config.run(),
+				config.run,
 				timeout,
 				config.name,
 			);
@@ -1232,25 +1232,6 @@ export class WorkflowContextImpl implements WorkflowContextInterface {
 		}
 	}
 
-	/**
-	 * Execute a promise with timeout.
-	 *
-	 * Note: This does NOT cancel the underlying operation. JavaScript Promises
-	 * cannot be cancelled once started. When a timeout occurs:
-	 * - The step is rejected with StepTimeoutError. By default this is treated
-	 *   as a critical failure with no retry. Set retryOnTimeout: true on the
-	 *   step config to retry timeouts like any other error.
-	 * - The underlying async operation continues running in the background
-	 * - Any side effects from the operation may still occur
-	 *
-	 * For cancellable operations, pass ctx.abortSignal to APIs that support AbortSignal:
-	 *
-	 *     return fetch(url, { signal: ctx.abortSignal });
-
-	 *   });
-	 *
-	 * Or check ctx.isEvicted() periodically in long-running loops.
-	 */
 	private async executeStepRollback<T>(config: StepConfig<T>): Promise<T> {
 		this.checkDuplicateName(config.name);
 		this.ensureRollbackCheckpoint(config);
@@ -1284,11 +1265,24 @@ export class WorkflowContextImpl implements WorkflowContextInterface {
 		return output;
 	}
 
+	/**
+	 * Execute a step callback with a timeout and a per-attempt AbortSignal.
+	 *
+	 * The attempt signal aborts with StepTimeoutError when the timeout expires
+	 * and also forwards parent abort signals (eviction and race cancellation).
+	 * Cancellation still depends on the step callback honoring the signal:
+	 *
+	 *     ctx.step({ name: "fetch", timeout: 5000, run: (signal) => fetch(url, { signal }) });
+	 *
+	 * For non-cancellable or remote side effects, use idempotency keys.
+	 */
 	private async executeWithTimeout<T>(
-		promise: Promise<T>,
+		run: (signal: AbortSignal) => Promise<T>,
 		timeoutMs: number,
 		stepName: string,
 	): Promise<T> {
+		const attemptController = new AbortController();
+
 		let interrupt!: (error: Error) => void;
 		const interrupted = new Promise<never>((_, reject) => {
 			interrupt = reject;
@@ -1298,7 +1292,9 @@ export class WorkflowContextImpl implements WorkflowContextInterface {
 		let timeout: LongTimeoutHandle | undefined;
 		if (timeoutMs > 0 && Number.isFinite(timeoutMs)) {
 			timeout = setLongTimeout(() => {
-				interrupt(new StepTimeoutError(stepName, timeoutMs));
+				const timeoutError = new StepTimeoutError(stepName, timeoutMs);
+				interrupt(timeoutError);
+				attemptController.abort(timeoutError);
 			}, timeoutMs);
 		}
 
@@ -1308,10 +1304,17 @@ export class WorkflowContextImpl implements WorkflowContextInterface {
 			if (this.isRaceCancelled()) {
 				interrupt(new EvictedError());
 			}
+			attemptController.abort(this.abortSignal.reason);
 		};
-		this.abortSignal.addEventListener("abort", onAbort, { once: true });
+		if (this.abortSignal.aborted) {
+			onAbort();
+		} else {
+			this.abortSignal.addEventListener("abort", onAbort, { once: true });
+		}
 
 		try {
+			const promise = run(attemptController.signal);
+			promise.catch(() => {});
 			return await Promise.race([promise, interrupted]);
 		} finally {
 			timeout?.abort();

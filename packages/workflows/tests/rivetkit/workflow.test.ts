@@ -199,4 +199,47 @@ describe("workflow RivetKit integration", () => {
 		});
 		expect(nextRegistration.inspector.workflow).not.toBe(firstAdapter);
 	});
+
+	test("aborts step.abortSignal on step timeout and resets it on retry", async () => {
+		const applied: number[] = [];
+		const reasons: unknown[] = [];
+		let attempts = 0;
+
+		const run = workflow(async (ctx) => {
+			await ctx.step({
+				name: "charge",
+				timeout: 20,
+				retryOnTimeout: true,
+				maxRetries: 1,
+				retryBackoffBase: 5,
+				retryBackoffMax: 5,
+				run: async (step) => {
+					const attempt = ++attempts;
+					if (attempt === 1) {
+						return await new Promise<string>((_, reject) => {
+							step.abortSignal.addEventListener(
+								"abort",
+								() => {
+									reasons.push(step.abortSignal.reason);
+									reject(new Error("aborted"));
+								},
+								{ once: true },
+							);
+						});
+					}
+					expect(step.abortSignal.aborted).toBe(false);
+					applied.push(attempt);
+					return "charge-2";
+				},
+			});
+		});
+
+		const { ctx, waitUntil } = createRunContext();
+		await run(ctx as never);
+		await Promise.all(waitUntil);
+
+		expect(applied).toEqual([2]);
+		expect(reasons.map((r) => (r as Error).name)).toEqual(["StepTimeoutError"]);
+		expect(ctx.abortSignal.aborted).toBe(false);
+	});
 });

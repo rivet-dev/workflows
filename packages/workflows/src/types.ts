@@ -409,7 +409,7 @@ export interface RollbackContextInterface {
  */
 export interface StepConfig<T> {
 	name: string;
-	run: () => Promise<T>;
+	run: (signal: AbortSignal) => Promise<T>;
 	rollback?: (ctx: RollbackContextInterface, output: T) => Promise<void>;
 	/** If true, step result is not persisted (use for idempotent operations). */
 	ephemeral?: boolean;
@@ -521,10 +521,13 @@ export interface WorkflowContextInterface {
 	readonly abortSignal: AbortSignal;
 	readonly queue: WorkflowQueue;
 
-	step<T>(name: string, run: () => Promise<T>): Promise<T>;
+	step<T>(name: string, run: (signal: AbortSignal) => Promise<T>): Promise<T>;
 	step<T>(config: StepConfig<T>): Promise<T>;
 
-	tryStep<T>(name: string, run: () => Promise<T>): Promise<TryStepResult<T>>;
+	tryStep<T>(
+		name: string,
+		run: (signal: AbortSignal) => Promise<T>,
+	): Promise<TryStepResult<T>>;
 	tryStep<T>(config: TryStepConfig<T>): Promise<TryStepResult<T>>;
 
 	try<T>(

@@ -300,6 +300,7 @@ export class WorkflowStepContext<
 		TEvents,
 		TQueues
 	>;
+	#abortSignal: AbortSignal;
 	#active = true;
 
 	constructor(
@@ -313,8 +314,10 @@ export class WorkflowStepContext<
 			TEvents,
 			TQueues
 		>,
+		abortSignal?: AbortSignal,
 	) {
 		this.#runCtx = runCtx;
+		this.#abortSignal = abortSignal ?? runCtx.abortSignal;
 	}
 
 	[DEACTIVATE_STEP](): void {
@@ -344,7 +347,7 @@ export class WorkflowStepContext<
 	}
 
 	get abortSignal(): AbortSignal {
-		return this.#runCtx.abortSignal;
+		return this.#abortSignal;
 	}
 
 	get state(): TState extends never ? never : TState {
@@ -604,14 +607,16 @@ export class WorkflowContext<
 			}
 			const stepRun = run;
 			return await this.#wrapActive(() =>
-				this.#inner.step(nameOrConfig, () => this.#runStep(stepRun)),
+				this.#inner.step(nameOrConfig, (signal) =>
+					this.#runStep(stepRun, signal),
+				),
 			);
 		}
 		const stepConfig = nameOrConfig;
 		const rollback = stepConfig.rollback;
 		const config: StepConfig<T> = {
 			...stepConfig,
-			run: () => this.#runStep(stepConfig.run),
+			run: (signal) => this.#runStep(stepConfig.run, signal),
 			rollback: rollback
 				? (_ctx, output) => this.#runRollback(rollback, output)
 				: undefined,
@@ -678,14 +683,16 @@ export class WorkflowContext<
 			}
 			const stepRun = run;
 			return await this.#wrapActive(() =>
-				this.#inner.tryStep(nameOrConfig, () => this.#runStep(stepRun)),
+				this.#inner.tryStep(nameOrConfig, (signal) =>
+					this.#runStep(stepRun, signal),
+				),
 			);
 		}
 		const stepConfig = nameOrConfig;
 		const rollback = stepConfig.rollback;
 		const config: TryStepConfig<T> = {
 			...stepConfig,
-			run: () => this.#runStep(stepConfig.run),
+			run: (signal) => this.#runStep(stepConfig.run, signal),
 			rollback: rollback
 				? (_ctx, output) => this.#runRollback(rollback, output)
 				: undefined,
@@ -954,6 +961,7 @@ export class WorkflowContext<
 			TEvents,
 			TQueues
 		>,
+		abortSignal: AbortSignal,
 	): Promise<T> {
 		const stepCtx = new WorkflowStepContext<
 			TState,
@@ -964,7 +972,7 @@ export class WorkflowContext<
 			TDatabase,
 			TEvents,
 			TQueues
-		>(this.#runCtx);
+		>(this.#runCtx, abortSignal);
 
 		try {
 			return await run(stepCtx);
