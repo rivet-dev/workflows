@@ -61,6 +61,19 @@ export function createStorage(): Storage {
 	};
 }
 
+function cloneSnapshotValue<T>(value: T): T {
+	if (value === null || typeof value !== "object") return value;
+	try {
+		return structuredClone(value);
+	} catch {
+		if (Array.isArray(value))
+			return value.map((v) => cloneSnapshotValue(v)) as T;
+		return Object.fromEntries(
+			Object.entries(value).map(([k, v]) => [k, cloneSnapshotValue(v)]),
+		) as T;
+	}
+}
+
 /**
  * Create a snapshot of workflow history for observers.
  */
@@ -79,7 +92,13 @@ export function createHistorySnapshot(
 		const entry = storage.history.entries.get(key);
 		if (!entry) continue;
 		const { dirty, ...rest } = entry;
-		entries.push(rest);
+		entries.push({
+			id: rest.id,
+			location: rest.location.map((seg) =>
+				typeof seg === "number" ? seg : { ...seg },
+			),
+			kind: cloneSnapshotValue(rest.kind),
+		});
 	}
 
 	return {
@@ -267,12 +286,7 @@ export function flush(
 		if (activeQueue.waiting === next) {
 			activeQueue.waiting = undefined;
 		}
-		return flushSnapshot(
-			storage,
-			driver,
-			onHistoryUpdated,
-			pendingDeletions,
-		);
+		return flushSnapshot(storage, driver, onHistoryUpdated, pendingDeletions);
 	});
 	if (!pendingDeletions) {
 		activeQueue.waiting = next;
@@ -298,11 +312,7 @@ async function flushSnapshot(
 	let historyUpdated = false;
 
 	// Flush only new names (those added since last flush)
-	for (
-		let i = storage.flushedNameCount;
-		i < storage.nameRegistry.length;
-		i++
-	) {
+	for (let i = storage.flushedNameCount; i < storage.nameRegistry.length; i++) {
 		const name = storage.nameRegistry[i];
 		if (name !== undefined) {
 			writes.push({
@@ -445,8 +455,7 @@ function splitBatchWrites(writes: KVWrite[]): KVWrite[][] {
 
 		if (
 			chunk.length >= MAX_KV_BATCH_ENTRIES ||
-			(chunk.length > 0 &&
-				chunkBytes + writeBytes > MAX_KV_BATCH_PAYLOAD_BYTES)
+			(chunk.length > 0 && chunkBytes + writeBytes > MAX_KV_BATCH_PAYLOAD_BYTES)
 		) {
 			chunks.push(chunk);
 			chunk = [];
